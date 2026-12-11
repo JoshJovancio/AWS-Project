@@ -1,34 +1,27 @@
 services:
-  mysql:
-    image: mysql:8.0
-    env_file:
-      - ./api/.env
-    volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - app-network
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
   equipment-api:
-    image: ${ECR_REGISTRY}/equipment-api:latest
+    container_name: equipment-api
+    image: ${ECR_REGISTRY:-local}/equipment-api:latest
     build: ./api
     expose:
       - "3000"
     env_file:
-      - ./api/.env
-    depends_on:
-      mysql:
-        condition: service_healthy
+      - .env
     networks:
       - app-network
-    restart: unless-stopped
+    restart: always
+    # Uncomment on AWS EC2 (with LabInstanceProfile) to ship logs to Amazon CloudWatch Logs:
+    # logging:
+    #   driver: awslogs
+    #   options:
+    #     awslogs-region: ${AWS_REGION:-us-east-1}
+    #     awslogs-group: /university-equipment/api
+    #     awslogs-create-group: "true"
+    #     awslogs-stream-prefix: equipment-api
 
-  web-ui:
+  equipment-web:
+    container_name: equipment-web
+    image: ${ECR_REGISTRY:-local}/equipment-web:latest
     build: ./web
     ports:
       - "80:80"
@@ -36,11 +29,16 @@ services:
       - equipment-api
     networks:
       - app-network
-    restart: unless-stopped
+    restart: always
+    # Uncomment on AWS EC2 (with LabInstanceProfile) to ship Nginx logs to Amazon CloudWatch Logs:
+    # logging:
+    #   driver: awslogs
+    #   options:
+    #     awslogs-region: ${AWS_REGION:-us-east-1}
+    #     awslogs-group: /university-equipment/web
+    #     awslogs-create-group: "true"
+    #     awslogs-stream-prefix: equipment-web
 
 networks:
   app-network:
     driver: bridge
-
-volumes:
-  mysql-data:
