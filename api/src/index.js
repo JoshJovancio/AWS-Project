@@ -8,6 +8,18 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Structured request logging to stdout (captured by Docker / Amazon CloudWatch Logs)
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    const durationMs = Date.now() - start;
+    console.log(
+      `[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${durationMs}ms`
+    );
+  });
+  next();
+});
+
 // Handle malformed JSON payloads cleanly with 400 Bad Request
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
@@ -48,9 +60,26 @@ const PORT = Number(process.env.PORT) || 3000;
 if (require.main === module) {
   initDB()
     .then(() => {
-      app.listen(PORT, "0.0.0.0", () => {
+      const server = app.listen(PORT, "0.0.0.0", () => {
         console.log(`Equipment API running on port ${PORT}`);
       });
+
+      const shutdown = (signal) => {
+        console.log(`Received ${signal}. Closing server and database pool...`);
+        server.close(async () => {
+          try {
+            await pool.end();
+            console.log("Database pool closed. Exiting cleanly.");
+            process.exit(0);
+          } catch (err) {
+            console.error("Error closing database pool:", err);
+            process.exit(1);
+          }
+        });
+      };
+
+      process.on("SIGTERM", () => shutdown("SIGTERM"));
+      process.on("SIGINT", () => shutdown("SIGINT"));
     })
     .catch((err) => {
       console.error("Failed to initialize DB after retries:", err);
