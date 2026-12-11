@@ -78,7 +78,7 @@ AWS-Project/
 │   ├── test-functionality.sh     # CRUD lifecycle, filtering & borrowing/return rules
 │   ├── test-persistence.sh       # Data persistence across `docker compose restart`
 │   ├── test-security.sh          # Port 3000/3306 isolation, malformed JSON & SQLi probes
-│   └── test-recovery.sh          # `docker kill equipment-api` auto-restart verification
+│   └── test-recovery.sh          # Simulated SIGKILL process crash auto-restart verification
 ├── docs/
 │   ├── architecture-diagram.md   # As-built architecture diagram & design trade-offs
 │   ├── deployment-plan.md        # Step-by-step AWS provisioning, deployment & cleanup guide
@@ -150,7 +150,7 @@ Then open `http://localhost`.
 | **Functionality** | `bash scripts/test-functionality.sh http://<EC2_PUBLIC_IP>` | Workstation or EC2 | Health check, UI `/`, full CRUD, filtering, borrow validation & return reset |
 | **Data Persistence** | `bash scripts/test-persistence.sh` | EC2 host | Data created before `docker compose restart` persists in Amazon RDS |
 | **Security** | `bash scripts/test-security.sh <EC2_PUBLIC_IP> <RDS_ENDPOINT>` | Workstation | Port `3000` & RDS `3306` unreachable publicly; malformed JSON/enums return `400`; SQLi safe |
-| **Failure & Recovery** | `bash scripts/test-recovery.sh` | EC2 host | `docker kill equipment-api` auto-recovers via `restart: always` + DB retry |
+| **Failure & Recovery** | `bash scripts/test-recovery.sh` | EC2 host | Abrupt SIGKILL crash of `equipment-api` auto-recovers via `restart: always` + DB retry |
 
 ---
 

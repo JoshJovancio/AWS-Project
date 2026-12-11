@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Failure & Automatic Recovery Test Script (run on the EC2 host)
-# Simulates an unexpected crash of equipment-api via `docker kill` and verifies
-# Docker's `restart: always` policy automatically restarts it and restores service.
+# Simulates an unexpected abrupt crash of equipment-api by sending SIGKILL (-9)
+# directly to the container's host PID (simulating an OOM/kernel crash, unlike
+# `docker stop`/`docker kill` which Docker treats as an intentional manual stop).
+# Verifies Docker's `restart: always` policy automatically restarts it and restores service.
 # Usage: bash scripts/test-recovery.sh [BASE_URL]
 
 set -euo pipefail
@@ -24,9 +26,10 @@ BEFORE_STARTED=$(docker inspect -f '{{.State.StartedAt}}' "$CONTAINER")
 BEFORE_RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CONTAINER")
 echo "[PASS] Pre-crash /health = 200 | StartedAt=${BEFORE_STARTED} | RestartCount=${BEFORE_RESTARTS}"
 
-echo "[2/5] Simulating abrupt container crash: docker kill ${CONTAINER}..."
-docker kill "$CONTAINER" >/dev/null
-echo "       Container killed at $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+CONTAINER_PID=$(docker inspect -f '{{.State.Pid}}' "$CONTAINER")
+echo "[2/5] Simulating abrupt process crash: sudo kill -9 ${CONTAINER_PID} (${CONTAINER})..."
+sudo kill -9 "$CONTAINER_PID"
+echo "       Process killed at $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
 echo "[3/5] Waiting for Docker restart policy (restart: always) to recover ${CONTAINER}..."
 RECOVERED=0

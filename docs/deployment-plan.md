@@ -46,7 +46,7 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
 2. Navigate to **IAM → Roles → Create role**:
    - **Trusted entity type:** `Web identity`
    - **Identity provider:** `token.actions.githubusercontent.com` | **Audience:** `sts.amazonaws.com`
-   - **GitHub organization / repository:** restrict trust policy to `<GITHUB_USERNAME>/<REPO_NAME>`
+   - **GitHub organization / repository / branch:** pin the trust policy strictly to the `main` branch (`ref:refs/heads/main`, avoiding `*` branch wildcards). For repositories created or renamed on or after July 15, 2026, use GitHub's immutable-ID `sub` format (`repo:<USERNAME>@<OWNER_ID>/<REPO>@<REPO_ID>:ref:refs/heads/main`, retrievable from `https://api.github.com/repos/<USERNAME>/<REPO>`).
    - Create and attach an inline policy scoped **only** to `ecr:GetAuthorizationToken` (`*`) and push actions (`ecr:BatchCheckLayerAvailability`, `ecr:CompleteLayerUpload`, `ecr:InitiateLayerUpload`, `ecr:PutImage`, `ecr:UploadLayerPart`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`) on the exact ARNs of `equipment-api` and `equipment-web`.
    - Assign role name **`github-ecr-push-role`**.
 3. Store two non-secret identifiers in **GitHub Repository → Settings → Secrets and variables → Actions** (zero static AWS access keys):

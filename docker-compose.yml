@@ -17,7 +17,7 @@ services:
     #     awslogs-region: ${AWS_REGION:-us-east-1}
     #     awslogs-group: /university-equipment/api
     #     awslogs-create-group: "true"
-    #     awslogs-stream-prefix: equipment-api
+    #     awslogs-stream: equipment-api
 
   equipment-web:
     container_name: equipment-web
@@ -37,7 +37,7 @@ services:
     #     awslogs-region: ${AWS_REGION:-us-east-1}
     #     awslogs-group: /university-equipment/web
     #     awslogs-create-group: "true"
-    #     awslogs-stream-prefix: equipment-web
+    #     awslogs-stream: equipment-web
 
 networks:
   app-network:
