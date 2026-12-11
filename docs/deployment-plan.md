@@ -1,144 +1,169 @@
-# Deployment Plan — AWS Learner Lab (Track B: Containers)
+# Deployment Plan — AWS (Track B: Containers)
 
-This guide outlines the reproducible steps to provision AWS infrastructure, build and push the `equipment-api` Docker image to Amazon ECR, deploy the multi-container stack on Amazon EC2, and verify end-to-end connectivity with Amazon RDS MySQL.
-
----
-
-## 1. VPC & Security Groups
-
-1. Use the existing **VPC** containing at least one **Public Subnet** (routed to an Internet Gateway) and two **Private Subnets** across different Availability Zones (required for an RDS Subnet Group).
-2. Create **EC2 Security Group (`ec2-sg`)**:
-   * **Inbound:**
-     * `HTTP` (TCP `80`) — Source: `0.0.0.0/0`
-     * `SSH` (TCP `22`) — Source: Your IP (`My IP`)
-   * **Outbound:** All traffic (`0.0.0.0/0`)
-3. Create **RDS Security Group (`rds-sg`)**:
-   * **Inbound:**
-     * `MySQL/Aurora` (TCP `3306`) — Source: **`ec2-sg`** (Security Group ID)
-   * **Outbound:** All traffic (`0.0.0.0/0`)
+This document defines the reproducible procedure for provisioning AWS infrastructure, building and pushing the `equipment-api` container image to Amazon ECR, deploying the multi-container stack on Amazon EC2, executing verification tests, and removing all billable resources after evaluation.
 
 ---
 
-## 2. Database Provisioning (Amazon RDS MySQL)
+## 1. VPC, Subnets, and Security Groups
 
-1. In the RDS Console, create a **Subnet Group** using your VPC's private subnets.
-2. Create a new **MySQL** database (Free Tier template):
-   * **DB instance identifier:** `equipment-db`
-   * **Master username / password:** Set strong credentials (store them for `api/.env`; never commit to Git).
-   * **Connectivity:** Select the VPC, your private Subnet Group, **Public access: No**, and attach **`rds-sg`**.
-   * **Additional configuration -> Initial database name:** `equipment_db`
-3. Wait until the status becomes **Available**, then copy the **Endpoint** (e.g., `equipment-db.xxxx.us-east-1.rds.amazonaws.com`).
-
----
-
-## 3. Container Registry (Amazon ECR)
-
-1. Open the **Amazon ECR** console and create a **Private** repository named `equipment-api`.
-2. Note the repository URI: `<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/equipment-api`.
-3. From your development environment (Cloud9, local machine with Learner AWS CLI credentials, or the EC2 instance), authenticate Docker, build, and push the image:
-
-```bash
-# Authenticate Docker to Amazon ECR
-aws ecr get-login-password --region us-east-1 | \
-  docker login --username AWS --password-stdin <ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com
-
-# Build and tag the Equipment API image
-docker build -t equipment-api ./api
-docker tag equipment-api:latest <ACCOUNT_ID>[.dkr.ecr.us-east-1.amazonaws.com/equipment-api:latest](https://.dkr.ecr.us-east-1.amazonaws.com/equipment-api:latest)
-
-# Push to ECR
-docker push <ACCOUNT_ID>[.dkr.ecr.us-east-1.amazonaws.com/equipment-api:latest](https://.dkr.ecr.us-east-1.amazonaws.com/equipment-api:latest)
-```
+1. Provision or select a VPC containing:
+   - **One Public Subnet** routed (`0.0.0.0/0`) to an **Internet Gateway (IGW)**.
+   - **Two Private Subnets** across two distinct Availability Zones (e.g., `us-east-1a` and `us-east-1b`) with no route to the Internet Gateway.
+   - **Cost Control:** Do not provision a NAT Gateway; it is unnecessary for this architecture and incurs hourly charges.
+2. Create the **EC2 Security Group (`ec2-sg`)**:
+   - **Inbound:**
+     - `HTTP` (TCP `80`) — Source: `0.0.0.0/0`
+     - `SSH` (TCP `22`) — Source: Administrator IP (`My IP`)
+     - *(Port `3000` must remain closed externally.)*
+   - **Outbound:** All traffic (`0.0.0.0/0`).
+3. Create the **RDS Security Group (`rds-sg`)**:
+   - **Inbound:**
+     - `MySQL/Aurora` (TCP `3306`) — Source: **`ec2-sg`** (Security Group ID)
+   - **Outbound:** All traffic (`0.0.0.0/0`).
 
 ---
 
-## 4. Application Host (Amazon EC2)
+## 2. IAM Role for EC2 (Least Privilege)
 
-1. Launch an **Amazon Linux 2023** instance (`t2.micro` or `t3.micro`):
-   * **Network:** VPC -> Public Subnet -> **Auto-assign public IP: Enable**
-   * **Security Group:** Attach `ec2-sg`
-   * **Advanced details -> IAM instance profile:** Select **`LabInstanceProfile`** (grants EC2 permission to pull images from ECR in AWS Learner Lab).
-2. SSH into the instance and install Docker, Git, and the Docker Compose v2 plugin:
-
-```bash
-sudo dnf update -y
-sudo dnf install -y docker git
-sudo systemctl enable --now docker
-sudo usermod -aG docker ec2-user
-
-# Install Docker Compose v2 CLI plugin
-mkdir -p ~/.docker/cli-plugins
-curl -SL [https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64](https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64) \
-  -o ~/.docker/cli-plugins/docker-compose
-chmod +x ~/.docker/cli-plugins/docker-compose
-```
-
-3. Log out and SSH back in so the `docker` group membership takes effect. Verify with `docker --version` and `docker compose version`.
+1. Navigate to **IAM → Roles → Create role**.
+2. Select **Trusted entity type:** `AWS service` and **Use case:** `EC2`.
+3. Attach the following managed policies:
+   - `AmazonEC2ContainerRegistryPowerUser` *(enables image push/pull with Amazon ECR; may be reduced to `AmazonEC2ContainerRegistryReadOnly` after the initial image push)*
+   - `CloudWatchLogsFullAccess` *(enables Docker's `awslogs` driver to create log groups/streams and transmit container logs)*
+4. Assign the role name `equipment-ec2-role` and create the role.
 
 ---
 
-## 5. Application Deployment
+## 3. Database Provisioning (Amazon RDS MySQL)
 
-On the EC2 instance:
+1. Navigate to **RDS → Subnet groups → Create DB subnet group**:
+   - **Name:** `equipment-rds-subnet-group`
+   - **Subnets:** Select both **Private Subnets** across two Availability Zones.
+2. Create a new database instance:
+   - **Engine:** MySQL (`8.0.x`)
+   - **Template:** Free Tier (`db.t3.micro` or `db.t4g.micro`, Single-AZ, 20 GB storage)
+   - **DB instance identifier:** `equipment-db`
+   - **Master username:** `admin`
+   - **Master password:** Strong password (stored exclusively in `.env` on EC2; never committed to Git)
+   - **Connectivity:**
+     - **VPC:** Target VPC
+     - **DB subnet group:** `equipment-rds-subnet-group`
+     - **Public access:** `No`
+     - **VPC security group:** `rds-sg` (remove `default`)
+   - **Additional configuration → Initial database name:** `equipment_db`
+3. Wait until the instance status reaches **Available**, then record the RDS **Endpoint**.
+
+---
+
+## 4. Container Registry (Amazon ECR)
+
+1. Navigate to **Amazon ECR → Create repository**:
+   - **Visibility:** Private
+   - **Repository name:** `equipment-api`
+2. Record the registry URI prefix: `<ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com`.
+
+---
+
+## 5. Application Host Provisioning (Amazon EC2)
+
+1. Navigate to **EC2 → Launch instance**:
+   - **Name:** `equipment-app-ec2`
+   - **AMI:** Amazon Linux 2023 (Free Tier eligible)
+   - **Instance type:** `t2.micro` or `t3.micro` (Free Tier eligible)
+   - **Key pair:** Select or create a `.pem` key pair (never commit `.pem` files to Git)
+   - **Network settings:** Target VPC, **Public Subnet**, **Auto-assign public IP: Enable**, Security Group: `ec2-sg`
+   - **Advanced details → IAM instance profile:** `equipment-ec2-role`
+2. Connect via SSH:
+   ```bash
+   ssh -i <KEY_PAIR>.pem ec2-user@<EC2_PUBLIC_IP>
+   ```
+3. Install Docker Engine, Git, and the Docker Compose v2 plugin:
+   ```bash
+   sudo dnf update -y
+   sudo dnf install -y docker git
+   sudo systemctl enable --now docker
+   sudo usermod -aG docker ec2-user
+
+   mkdir -p ~/.docker/cli-plugins
+   curl -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 \
+     -o ~/.docker/cli-plugins/docker-compose
+   chmod +x ~/.docker/cli-plugins/docker-compose
+   ```
+4. Reconnect via SSH (`exit`, then SSH again) so the `docker` group membership takes effect.
+
+---
+
+## 6. Image Build, ECR Push, and Stack Deployment
+
+Execute the following commands on the EC2 instance:
 
 ```bash
 # 1. Clone the repository
-git clone [https://github.com/](https://github.com/)<YOUR_USERNAME>/university-equipment-management.git
-cd university-equipment-management
+git clone https://github.com/<GITHUB_USERNAME>/<REPO_NAME>.git
+cd <REPO_NAME>
 
-# 2. Configure database credentials
-cp api/.env.example api/.env
-nano api/.env
-# Fill in DB_HOST (RDS endpoint), DB_USER, DB_PASSWORD, and DB_NAME=equipment_db
+# 2. Configure runtime environment variables
+cp .env.example .env
+nano .env
+# Populate DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, ECR_REGISTRY, and AWS_REGION.
+# Optionally uncomment the `logging:` blocks in docker-compose.yml to enable CloudWatch Logs.
 
-# 3. Authenticate EC2 with ECR using LabInstanceProfile
-aws ecr get-login-password --region us-east-1 | \
-  docker login --username AWS --password-stdin <ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com
+# 3. Authenticate Docker to Amazon ECR via the attached IAM Role
+source .env
+aws ecr get-login-password --region "$AWS_REGION" | \
+  docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
-# 4. Pull and start both containers
-export ECR_REGISTRY=<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com
-docker compose pull
-docker compose up -d
+# 4. Build and push the equipment-api image to Amazon ECR
+docker build -t "${ECR_REGISTRY}/equipment-api:latest" ./api
+docker push "${ECR_REGISTRY}/equipment-api:latest"
 
-# 5. Confirm running containers and logs
+# 5. Start the multi-container stack (pulls equipment-api from ECR and builds equipment-web)
+docker compose up -d --build equipment-web
+docker compose up -d equipment-api
+
+# 6. Verify running containers
 docker ps
-docker logs university-equipment-management-equipment-api-1
 ```
+
+Verify the live dashboard at `http://<EC2_PUBLIC_IP>` and confirm the **API & RDS Connected** status indicator.
 
 ---
 
-## 6. Connectivity & CRUD Verification
+## 7. Automated Verification & Evidence Capture
 
-Run these commands from your local machine against the EC2 Public IP (all traffic goes through Nginx on port `80` to the internal API on port `3000`):
+Execute the verification scripts and retain terminal outputs and AWS Console screenshots:
 
-```bash
-# 1. Health & RDS MySQL connectivity
-curl http://<EC2_PUBLIC_IP>/health
+1. **Functionality (from local workstation or EC2):**
+   ```bash
+   bash scripts/test-functionality.sh http://<EC2_PUBLIC_IP>
+   ```
+2. **Data Persistence (on EC2):**
+   ```bash
+   bash scripts/test-persistence.sh
+   ```
+3. **Security & Network Isolation (from local workstation):**
+   ```bash
+   bash scripts/test-security.sh <EC2_PUBLIC_IP> <RDS_ENDPOINT>
+   ```
+4. **Failure & Automatic Recovery (on EC2):**
+   ```bash
+   bash scripts/test-recovery.sh
+   ```
 
-# 2. Placeholder Web UI route
-curl http://<EC2_PUBLIC_IP>/
-
-# 3. CREATE equipment
-curl -X POST http://<EC2_PUBLIC_IP>/equipment \
-  -H "Content-Type: application/json" \
-  -d '{"equipmentId":"EQ-001","equipmentName":"Oscilloscope","category":"Lab","brand":"Tektronix"}'
-
-# 4. READ all equipment
-curl http://<EC2_PUBLIC_IP>/equipment
-
-# 5. UPDATE equipment (record borrowing)
-curl -X PUT http://<EC2_PUBLIC_IP>/equipment/EQ-001 \
-  -H "Content-Type: application/json" \
-  -d '{"availability":"BORROWED","borrowerName":"Budi","borrowerId":"24/536680/TK/59554","borrowDate":"2026-11-27 10:00:00","dueDate":"2026-12-04 10:00:00"}'
-
-# 6. DELETE equipment
-curl -X DELETE http://<EC2_PUBLIC_IP>/equipment/EQ-001
-```
+Additional AWS Console evidence to capture:
+- `ec2-sg` and `rds-sg` inbound rules, and RDS `Publicly accessible: No`.
+- Amazon ECR `equipment-api` repository showing the pushed `latest` image.
+- Amazon CloudWatch Logs (`/university-equipment/api`) showing live HTTP request and `/health` logs.
 
 ---
 
-## 7. Security & Cleanup Notes
+## 8. AWS Resource Cleanup Checklist
 
-* `equipment-api` uses `expose: ["3000"]` instead of `ports` in `docker-compose.yml`, ensuring port `3000` is unreachable from the public internet.
-* Never commit `api/.env` or `.pem` key files to Git.
-* Stop the EC2 and RDS instances when finished testing to preserve AWS Learner Lab credit budget.
+After capturing testing evidence and recording the demo video, remove all billable resources in the following order:
+
+1. **Amazon RDS (`equipment-db`):** Delete the DB instance; uncheck **Create final snapshot** and **Retain automated backups**.
+2. **Amazon EC2 (`equipment-app-ec2`):** Terminate the instance and confirm deletion of its attached EBS root volume.
+3. **Amazon ECR (`equipment-api`):** Delete the repository and stored images.
+4. **Amazon CloudWatch Logs:** Delete log groups `/university-equipment/api` and `/university-equipment/web`.
+5. **VPC Billing Audit:** Confirm zero NAT Gateways, zero Elastic IPs, and zero unattached EBS volumes remain.
+6. **IAM & Security Groups (Optional):** Delete `equipment-ec2-role`, `rds-sg`, `ec2-sg`, and `equipment-rds-subnet-group` after EC2 and RDS deletion completes.

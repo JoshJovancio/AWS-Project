@@ -1,63 +1,169 @@
 # University Equipment Management System
 
-A containerized web application designed for university administrators to register university-owned equipment, track availability statuses (`AVAILABLE`, `BORROWED`, `MAINTENANCE`, `DAMAGED`), and manage borrowing assignments.
+A containerized full-stack web application deployed on **AWS (Track B: Containers)** for university administrators to register equipment, manage availability statuses (`AVAILABLE`, `BORROWED`, `MAINTENANCE`, `DAMAGED`), and enforce borrowing/return rules with persistent storage in **Amazon RDS (MySQL)**.
 
-## Architecture (AWS Track B: Containers)
+---
 
-* **VPC & Networking:** Public subnet (Internet Gateway) for the application host and an isolated private subnet for the database.
-* **Amazon EC2 (Public Subnet):** Runs Docker Engine and Docker Compose to orchestrate two containers on a shared internal Docker network:
-  * **Container 1 (`equipment-api`):** Node.js and Express REST API listening on internal port `3000` (not exposed publicly). Handles CRUD operations, validation, and borrowing rules.
-  * **Container 2 (`web-ui`):** Nginx reverse proxy on `Host :80 -> Container :80`, serving the React administrator dashboard and proxying `/equipment` and `/health` requests to `equipment-api:3000`.
-* **Amazon RDS (Private Subnet):** Managed MySQL database storing equipment and current borrower records, restricted to inbound TCP `3306` from the EC2 Security Group only.
-* **Amazon ECR:** Private container repository storing the `equipment-api` Docker image.
-* **Amazon CloudWatch Logs:** Collects container logs for monitoring and troubleshooting.
+## As-Built Architecture
 
-![Architecture Diagram](docs/architecture.png)
+```mermaid
+flowchart LR
+    Admin["Administrator Browser / curl"] -->|"HTTP :80"| IGW["Internet Gateway"]
+
+    subgraph AWS["AWS Cloud (VPC)"]
+        subgraph PubSub["Public Subnet"]
+            EC2SG["EC2 Security Group<br/>HTTP :80 (0.0.0.0/0)<br/>SSH :22 (My IP)"]
+            subgraph EC2["Amazon EC2 (Docker + Compose)<br/>IAM Role: equipment-ec2-role"]
+                Web["equipment-web<br/>React SPA + Nginx (:80)<br/>restart: always"]
+                Api["equipment-api<br/>Node.js + Express (:3000 internal)<br/>restart: always"]
+                Web -->|"Docker Bridge Network"| Api
+            end
+            IGW --> EC2SG --> Web
+        end
+
+        subgraph PrivSub["Private Subnets (2 AZs)"]
+            RDSSG["RDS Security Group<br/>TCP :3306 from ec2-sg ONLY"]
+            RDS[("Amazon RDS MySQL 8<br/>Public Access: No")]
+            RDSSG --> RDS
+        end
+
+        Api -->|"MySQL :3306"| RDSSG
+    end
+
+    ECR["Amazon ECR (Private)<br/>equipment-api:latest"] -.->|"Pull / Push"| EC2
+    EC2 -.->|"awslogs driver"| CW["Amazon CloudWatch Logs"]
+```
+
+See [docs/architecture-diagram.md](docs/architecture-diagram.md) for the full design rationale, Week 12 → As-Built evolution, and architectural trade-offs.
+
+---
+
+## AWS Services Used
+
+| Service | Purpose |
+| :--- | :--- |
+| **Amazon VPC** | Network isolation with 1 Public Subnet (IGW) and 2 Private Subnets (no NAT Gateway) |
+| **Amazon EC2** | Application host running Docker Engine & Docker Compose (`equipment-web` + `equipment-api`) |
+| **Amazon RDS (MySQL)** | Managed relational database in Private Subnets (`Public access: No`) |
+| **Amazon ECR** | Private container image registry storing `equipment-api:latest` |
+| **AWS IAM** | Least-privilege EC2 Instance Profile (`equipment-ec2-role`) for ECR & CloudWatch Logs |
+| **Amazon CloudWatch Logs** | Centralized container log collection via Docker `awslogs` driver |
+
+---
 
 ## Repository Structure
 
 ```text
-university-equipment-management/
-├── api/
+AWS-Project/
+├── api/                          # Container 1: Node.js + Express REST API
 │   ├── src/
-│   │   ├── db.js            # MySQL connection pool & schema init
-│   │   └── index.js         # Express REST API endpoints
-│   ├── .env.example         # Environment variable template
-│   ├── Dockerfile           # Container image definition for Equipment API
+│   │   ├── config/db.js          # MySQL pool, startup retry loop & auto-table init
+│   │   ├── routes/equipment.js   # CRUD routes, filtering & borrowing/return validation
+│   │   └── index.js              # Express app, /health, request logging & graceful shutdown
+│   ├── Dockerfile
 │   └── package.json
-├── web/
-│   ├── nginx.conf           # Nginx reverse proxy configuration
-│   └── README.md            # Web UI implementation notes
+├── web/                          # Container 2: React Admin Dashboard + Nginx Reverse Proxy
+│   ├── src/
+│   │   ├── App.tsx               # Admin UI (Create, Filter, Borrow, Return, Edit, Delete)
+│   │   ├── styles.css            # Responsive dashboard styling
+│   │   ├── main.tsx
+│   │   └── vite-env.d.ts
+│   ├── nginx.conf                # Reverse proxy (/equipment & /health -> equipment-api:3000)
+│   ├── Dockerfile                # Multi-stage build (Node 20 build -> Nginx Alpine)
+│   └── package.json
+├── scripts/                      # Automated Testing & Evidence Scripts
+│   ├── test-functionality.sh     # CRUD lifecycle, filtering & borrowing/return rules
+│   ├── test-persistence.sh       # Data persistence across `docker compose restart`
+│   ├── test-security.sh          # Port 3000/3306 isolation, malformed JSON & SQLi probes
+│   └── test-recovery.sh          # `docker kill equipment-api` auto-restart verification
 ├── docs/
-│   ├── architecture.jpg     # AWS architecture diagram
-│   └── deployment-plan.md   # Step-by-step AWS provisioning & deployment guide
-├── docker-compose.yml       # Multi-container service definition
-├── .gitignore
+│   ├── architecture-diagram.md   # As-built architecture diagram & design trade-offs
+│   ├── deployment-plan.md        # Step-by-step AWS provisioning, deployment & cleanup guide
+│   ├── demo-script.md            # 3–5 minute video walkthrough script
+│   └── architecture.png          # Initial Week 12 architecture diagram
+├── docker-compose.yml            # Production / EC2 orchestration (with RDS & awslogs template)
+├── docker-compose.local.yml      # Local development override (adds local MySQL 8 container)
+├── .env.example                  # Environment variable template (no secrets)
+├── .gitignore                    # Excludes .env, *.pem, credentials, node_modules, dist
 └── README.md
 ```
 
-## Data Entity (`equipment`)
+---
 
-| Attribute | Type | Constraints / Notes |
+## Data Model (`equipment` Table)
+
+Automatically created on API startup (`CREATE TABLE IF NOT EXISTS equipment ...`).
+
+| Attribute | Data Type | Constraints / Notes |
 | :--- | :--- | :--- |
-| `equipmentId` | `VARCHAR(50)` | Primary Key |
-| `equipmentName` | `VARCHAR(150)` | Required |
-| `category` | `VARCHAR(100)` | Required |
-| `brand` | `VARCHAR(100)` | Required |
-| `availability` | `ENUM` | `AVAILABLE`, `BORROWED`, `MAINTENANCE`, `DAMAGED` |
-| `borrowerName` | `VARCHAR(150)` | Nullable (cleared when returned) |
-| `borrowerId` | `VARCHAR(50)` | Nullable (cleared when returned) |
-| `borrowDate` | `DATETIME` | Nullable |
-| `dueDate` | `DATETIME` | Nullable |
-| `createdAt` | `DATETIME` | Auto-generated |
-| `updatedAt` | `DATETIME` | Auto-updated |
+| `equipmentId` | `VARCHAR(50)` | Primary Key (e.g., `EQ-001`) |
+| `equipmentName` | `VARCHAR(255)` | NOT NULL |
+| `category` | `VARCHAR(100)` | NOT NULL |
+| `brand` | `VARCHAR(100)` | NOT NULL |
+| `availability` | `ENUM` | `AVAILABLE`, `BORROWED`, `MAINTENANCE`, `DAMAGED` (Default: `AVAILABLE`) |
+| `borrowerName` | `VARCHAR(255)` | Required when `BORROWED`; cleared (`NULL`) when returned to `AVAILABLE` |
+| `borrowerId` | `VARCHAR(100)` | Required when `BORROWED`; cleared (`NULL`) when returned to `AVAILABLE` |
+| `borrowDate` | `DATETIME` | Required when `BORROWED`; cleared (`NULL`) when returned to `AVAILABLE` |
+| `dueDate` | `DATETIME` | Required when `BORROWED` (`>= borrowDate`); cleared (`NULL`) when `AVAILABLE` |
+| `createdAt` | `DATETIME` | Auto-managed timestamp |
+| `updatedAt` | `DATETIME` | Auto-updated timestamp |
 
-## API Endpoints
+---
 
-| Method | Endpoint | Operation | Description |
+## REST API Endpoints
+
+All external requests enter via Nginx on port `80` and are reverse-proxied internally to `equipment-api:3000`.
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Verifies API and Amazon RDS MySQL connectivity (`200` ok / `503` disconnected) |
+| `POST` | `/equipment` | Register new equipment (`201` created, `400` invalid input, `409` duplicate ID) |
+| `GET` | `/equipment` | List equipment with optional filters: `?availability=`, `?category=`, `?search=` |
+| `GET` | `/equipment/:equipmentId` | Retrieve a single equipment record (`404` if not found) |
+| `PUT` | `/equipment/:equipmentId` | Update details/status; enforces borrowing fields on `BORROWED` and clears them on `AVAILABLE` |
+| `DELETE` | `/equipment/:equipmentId` | Delete an equipment record (`404` if not found) |
+
+---
+
+## Deployment & Local Development
+
+### AWS Deployment (EC2 + RDS + ECR + CloudWatch)
+Follow the complete step-by-step guide in **[docs/deployment-plan.md](docs/deployment-plan.md)** (covers VPC/Subnets, Security Groups, IAM Role, RDS, ECR push from EC2, Docker Compose up, and CloudWatch Logs).
+
+### Local Development (Optional — requires Docker)
+```bash
+cp .env.example .env
+# Set DB_PASSWORD and DB_NAME in .env
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+Then open `http://localhost`.
+
+---
+
+## Testing & Evidence Suite
+
+| Category | Script | Where to Run | What It Proves |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Health Check | Verifies API and Amazon RDS MySQL connectivity |
-| `POST` | `/equipment` | Create | Registers new equipment in the system |
-| `GET` | `/equipment` | Read | Retrieves all equipment records |
-| `PUT` | `/equipment/:equipmentId` | Update | Updates equipment details, availability, or borrower info |
-| `DELETE` | `/equipment/:equipmentId` | Delete | Removes an equipment record |
+| **Functionality** | `bash scripts/test-functionality.sh http://<EC2_PUBLIC_IP>` | Laptop or EC2 | Health check, UI `/`, full CRUD, filtering, borrow validation & return reset |
+| **Data Persistence** | `bash scripts/test-persistence.sh` | EC2 host | Data created before `docker compose restart` persists in Amazon RDS |
+| **Security** | `bash scripts/test-security.sh <EC2_PUBLIC_IP> <RDS_ENDPOINT>` | Laptop | Port `3000` & RDS `3306` unreachable publicly; malformed JSON/enums return `400`; SQLi safe |
+| **Failure & Recovery** | `bash scripts/test-recovery.sh` | EC2 host | `docker kill equipment-api` auto-recovers via `restart: always` + DB retry |
+
+---
+
+## Security Highlights
+
+- **Zero hardcoded secrets:** All credentials are injected via `.env` (excluded in `.gitignore`); EC2 uses an IAM Role instead of static AWS keys.
+- **Least-privilege networking:** `ec2-sg` exposes only HTTP `80` and SSH `22` (My IP); `equipment-api` port `3000` is internal-only; `rds-sg` permits TCP `3306` solely from `ec2-sg` with RDS `Public access: No`.
+- **SQL injection & input protection:** All queries use `mysql2` parameterized placeholders (`?`) with strict enum, date, and JSON validation.
+
+---
+
+## AWS Resource Cleanup (Avoid Charges)
+
+After capturing testing evidence and recording the demo video, clean up all billable resources in order (see [docs/deployment-plan.md#8-aws-resource-cleanup-checklist-prevent-billing](docs/deployment-plan.md#8-aws-resource-cleanup-checklist-prevent-billing)):
+1. **Delete RDS** (`equipment-db`) — uncheck final snapshot & automated backup retention.
+2. **Terminate EC2** (`equipment-app-ec2`).
+3. **Delete ECR repository** (`equipment-api`).
+4. **Delete CloudWatch Log Groups** (`/university-equipment/api`, `/university-equipment/web`).
+5. **Verify** 0 NAT Gateways, 0 Elastic IPs, and 0 unattached EBS volumes remain.

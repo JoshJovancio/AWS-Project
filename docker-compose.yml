@@ -10,7 +10,7 @@ services:
     networks:
       - app-network
     restart: always
-    # Uncomment on AWS EC2 (with LabInstanceProfile) to ship logs to Amazon CloudWatch Logs:
+    # Uncomment on AWS EC2 (with equipment-ec2-role IAM Role) to ship logs to Amazon CloudWatch Logs:
     # logging:
     #   driver: awslogs
     #   options:
@@ -30,7 +30,7 @@ services:
     networks:
       - app-network
     restart: always
-    # Uncomment on AWS EC2 (with LabInstanceProfile) to ship Nginx logs to Amazon CloudWatch Logs:
+    # Uncomment on AWS EC2 (with equipment-ec2-role IAM Role) to ship Nginx logs to Amazon CloudWatch Logs:
     # logging:
     #   driver: awslogs
     #   options:
