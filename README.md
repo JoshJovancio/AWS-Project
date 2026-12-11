@@ -6,34 +6,7 @@ A containerized full-stack web application deployed on **AWS (Track B: Container
 
 ## As-Built Architecture
 
-```mermaid
-flowchart LR
-    Admin["Administrator Browser / curl"] -->|"HTTP :80"| IGW["Internet Gateway"]
-    GHA["GitHub Actions CI/CD"] -.->|"docker push"| ECR["Amazon ECR (Private)<br/>equipment-api & equipment-web"]
-
-    subgraph AWS["AWS Cloud (VPC)"]
-        subgraph PubSub["Public Subnets (2 AZs — IGW)"]
-            EC2SG["EC2 Security Group<br/>HTTP :80 (0.0.0.0/0)<br/>SSH :22 (My IP)"]
-            subgraph EC2["Amazon EC2 (Docker + Compose, 20 GiB gp3)<br/>IAM Role: equipment-ec2-role (Pull-Only)"]
-                Web["equipment-web<br/>React SPA + Nginx (:80)<br/>restart: always"]
-                Api["equipment-api<br/>Node.js + Express (:3000 internal)<br/>restart: always"]
-                Web -->|"Docker Bridge Network"| Api
-            end
-            IGW --> EC2SG --> Web
-        end
-
-        subgraph PrivSub["Private Subnets (2 AZs)"]
-            RDSSG["RDS Security Group<br/>TCP :3306 from ec2-sg ONLY"]
-            RDS[("Amazon RDS MySQL 8.4 LTS<br/>Public Access: No")]
-            RDSSG --> RDS
-        end
-
-        Api -->|"MySQL :3306"| RDSSG
-    end
-
-    ECR -.->|"docker pull only"| EC2
-    EC2 -.->|"awslogs driver"| CW["Amazon CloudWatch Logs"]
-```
+![alt text](/AWS-Project//docs/architecture.png)
 
 See [docs/architecture-diagram.md](docs/architecture-diagram.md) for the full design rationale, Week 12 → As-Built evolution, and architectural trade-offs.
 

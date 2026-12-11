@@ -2,34 +2,7 @@
 
 ## 1. As-Built AWS Architecture (Track B: Containers)
 
-```mermaid
-flowchart LR
-    Admin["Administrator Browser / curl"] -->|"HTTP :80"| IGW["Internet Gateway"]
-    GHA["GitHub Actions CI/CD<br/>Builds Linux/amd64 Images"] -.->|"docker push<br/>(GitHub OIDC — Scoped ARNs)"| ECR["Amazon ECR (Private)<br/>equipment-api:latest<br/>equipment-web:latest"]
-
-    subgraph AWS["AWS Cloud (VPC)"]
-        subgraph PubSub["Public Subnets (2 AZs — IGW)"]
-            EC2SG["EC2 Security Group<br/>Inbound: HTTP :80 (0.0.0.0/0)<br/>Inbound: SSH :22 (My IP)<br/>Port :3000 Blocked"]
-            subgraph EC2["Amazon EC2 (Amazon Linux 2023, 20 GiB gp3)<br/>Docker Engine + Docker Compose<br/>IAM Role: equipment-ec2-role (Pull-Only)"]
-                Web["Container 2: equipment-web<br/>React SPA + Nginx Reverse Proxy<br/>Host :80 -> Container :80<br/>restart: always"]
-                Api["Container 1: equipment-api<br/>Node.js + Express REST API<br/>Internal Port :3000 only<br/>restart: always"]
-                Web -->|"Docker Bridge Network<br/>/equipment & /health -> :3000"| Api
-            end
-            IGW --> EC2SG --> Web
-        end
-
-        subgraph PrivSub["Private Subnets (2 AZs — No Public Access)"]
-            RDSSG["RDS Security Group<br/>Inbound: TCP :3306<br/>Source: ec2-sg ONLY"]
-            RDS[("Amazon RDS MySQL 8.4 LTS<br/>Database: equipment_db<br/>Public Access: No")]
-            RDSSG --> RDS
-        end
-
-        Api -->|"MySQL TCP :3306<br/>Parameterized SQL"| RDSSG
-    end
-
-    ECR -.->|"docker pull only<br/>(ECR ReadOnly)"| EC2
-    EC2 -.->|"awslogs driver<br/>(CloudWatchAgentServerPolicy)"| CW["Amazon CloudWatch Logs<br/>/university-equipment/api<br/>/university-equipment/web"]
-```
+![alt text](architecture.png)
 
 ---
 
