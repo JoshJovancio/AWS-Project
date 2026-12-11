@@ -44,10 +44,10 @@ See [docs/architecture-diagram.md](docs/architecture-diagram.md) for the full de
 | Service | Purpose |
 | :--- | :--- |
 | **Amazon VPC** | Network isolation with 1 Public Subnet (IGW) and 2 Private Subnets (no NAT Gateway) |
-| **Amazon EC2** | Application host (`t3.micro`/`t2.micro`, 20 GiB `gp3`) pulling and running both containers via Docker Compose |
-| **Amazon RDS (MySQL 8.4 LTS)** | Managed relational database in Private Subnets (`Public access: No`, zero Extended Support surcharge) |
-| **Amazon ECR** | Two private repositories (`equipment-api` and `equipment-web`) built & pushed via GitHub Actions |
-| **AWS IAM** | Least-privilege EC2 Role (`equipment-ec2-role`: `AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`) |
+| **Amazon EC2** | Application host (`t3.micro`, 2 vCPUs, 20 GiB `gp3`) pulling and running both containers via Docker Compose |
+| **Amazon RDS (MySQL 8.4 LTS)** | Managed relational database in Private Subnets (`Public access: No`, 1-day automated backups, zero Extended Support surcharge) |
+| **Amazon ECR** | Two private repositories (`equipment-api` and `equipment-web`) built & pushed via keyless GitHub Actions OIDC |
+| **AWS IAM** | Zero static keys: EC2 pull-only role (`equipment-ec2-role`) + GitHub OIDC push role (`github-ecr-push-role`) scoped strictly to the 2 ECR ARNs |
 | **Amazon CloudWatch Logs** | Centralized container log collection via Docker `awslogs` driver |
 
 ---
@@ -156,7 +156,7 @@ Then open `http://localhost`.
 
 ## Security Highlights
 
-- **Zero hardcoded secrets:** All credentials are injected via `.env` (excluded in `.gitignore`) or GitHub Actions Secrets; EC2 uses a pull-only IAM Role (`AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`).
+- **Zero hardcoded secrets & zero static AWS keys:** DB credentials are injected via `.env` (excluded in `.gitignore`), EC2 uses a pull-only IAM Role (`AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`), and GitHub Actions uses short-lived **OIDC** tokens scoped exclusively to `equipment-api` and `equipment-web` ECR ARNs.
 - **Least-privilege networking:** `ec2-sg` exposes only HTTP `80` and SSH `22` (My IP); `equipment-api` port `3000` is internal-only; `rds-sg` permits TCP `3306` solely from `ec2-sg` with RDS `Public access: No`.
 - **SQL injection & input protection:** All queries use `mysql2` parameterized placeholders (`?`) with strict enum, date, and JSON validation.
 
@@ -169,4 +169,4 @@ After capturing testing evidence and recording the demo video, remove all billab
 2. **Terminate EC2** (`equipment-app-ec2`) — confirm 20 GiB EBS volume deletion.
 3. **Delete ECR repositories** (`equipment-api` and `equipment-web`).
 4. **Delete CloudWatch Log Groups** (`/university-equipment/api`, `/university-equipment/web`).
-5. **Audit VPC & IAM:** Confirm 0 NAT Gateways, 0 Elastic IPs, and 0 unattached EBS volumes; delete `github-ecr-pusher` IAM user and `equipment-ec2-role`.
+5. **Audit VPC & IAM:** Confirm 0 NAT Gateways, 0 Elastic IPs, and 0 unattached EBS volumes; delete `github-ecr-push-role` and `equipment-ec2-role`.

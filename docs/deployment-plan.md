@@ -38,15 +38,20 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
    - `CloudWatchAgentServerPolicy` *(grants `logs:CreateLogGroup`, `logs:CreateLogStream`, and `logs:PutLogEvents` without destructive delete permissions)*
 4. Assign the role name `equipment-ec2-role` and create the role.
 
-### 2.2 CI/CD Image Push User (`github-ecr-pusher` — For GitHub Actions)
-1. Navigate to **IAM → Users → Create user**:
-   - **User name:** `github-ecr-pusher` (console access not required)
-   - Attach policy directly: `AmazonEC2ContainerRegistryPowerUser`
-2. Open the created user → **Security credentials → Create access key** (use case: *Third-party service* / *Other*).
-3. Store the generated credentials exclusively in **GitHub Repository → Settings → Secrets and variables → Actions** (never in Git):
-   - `AWS_ACCESS_KEY_ID`
-   - `AWS_SECRET_ACCESS_KEY`
-   - `AWS_REGION` (e.g., `us-east-1` or `ap-southeast-1`)
+### 2.2 CI/CD Image Push Role (`github-ecr-push-role` — Keyless GitHub OIDC)
+1. Navigate to **IAM → Identity providers → Add provider**:
+   - **Provider type:** `OpenID Connect`
+   - **Provider URL:** `https://token.actions.githubusercontent.com`
+   - **Audience:** `sts.amazonaws.com`
+2. Navigate to **IAM → Roles → Create role**:
+   - **Trusted entity type:** `Web identity`
+   - **Identity provider:** `token.actions.githubusercontent.com` | **Audience:** `sts.amazonaws.com`
+   - **GitHub organization / repository:** restrict trust policy to `<GITHUB_USERNAME>/<REPO_NAME>`
+   - Create and attach an inline policy scoped **only** to `ecr:GetAuthorizationToken` (`*`) and push actions (`ecr:BatchCheckLayerAvailability`, `ecr:CompleteLayerUpload`, `ecr:InitiateLayerUpload`, `ecr:PutImage`, `ecr:UploadLayerPart`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`) on the exact ARNs of `equipment-api` and `equipment-web`.
+   - Assign role name **`github-ecr-push-role`**.
+3. Store two non-secret identifiers in **GitHub Repository → Settings → Secrets and variables → Actions** (zero static AWS access keys):
+   - `AWS_ROLE_ARN` (`arn:aws:iam::<ACCOUNT_ID>:role/github-ecr-push-role`)
+   - `AWS_REGION` (e.g., `ap-southeast-1` or `us-east-1`)
 
 ---
 
@@ -58,8 +63,9 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
    - **Subnets:** Select both **Private Subnets** across two Availability Zones.
 2. Create a new database instance:
    - **Engine:** **MySQL 8.4 LTS** *(avoids MySQL 8.0 Extended Support surcharges; natively supported by `mysql2`)*
-   - **Template:** Free Tier (`db.t4g.micro` or `db.t3.micro`, Single-AZ, 20 GiB storage)
+   - **Template:** Select **Free Tier** first, then verify DB instance class is `db.t4g.micro` or `db.t3.micro` (Single-AZ, 20 GiB storage)
    - **DB instance identifier:** `equipment-db`
+   - **Credentials management:** `Self managed` *(avoid AWS Secrets Manager to prevent extra charges and enable `.env` injection)*
    - **Master username:** `admin`
    - **Master password:** Strong password (stored exclusively in `.env` on EC2; never committed to Git)
    - **Storage:** `20 GiB` (`gp2` or `gp3`); disable *Enable storage autoscaling*
@@ -69,7 +75,9 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
      - **Public access:** `No`
      - **VPC security group:** `rds-sg` (remove `default`)
    - **Monitoring:** Disable *Performance Insights* and *Enhanced Monitoring*
-   - **Additional configuration → Initial database name:** `equipment_db`
+   - **Additional configuration:**
+     - **Initial database name:** `equipment_db`
+     - **Backup:** Keep *Enable automated backups* enabled (`1 day` retention — free up to allocated storage, supporting point-in-time DB recovery)
 3. Wait until status reaches **Available**, then record the RDS **Endpoint**.
 
 ---
@@ -90,7 +98,7 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
 1. Navigate to **EC2 → Launch instance**:
    - **Name:** `equipment-app-ec2`
    - **AMI:** Amazon Linux 2023 (`64-bit (x86)`, Free Tier eligible)
-   - **Instance type:** `t3.micro` or `t2.micro` (Free Tier eligible)
+   - **Instance type:** `t3.micro` *(2 vCPUs, Free Tier eligible, smoother performance for Docker Engine + 2 containers)*
    - **Key pair:** Create/select a `.pem` key pair (stored outside the Git repository)
    - **Network settings:** `equipment-vpc`, **Public Subnet**, **Auto-assign public IP: Enable**, Security Group: `ec2-sg`
    - **Configure storage:** `20 GiB gp3` *(within the 30 GiB Free Tier EBS allowance; prevents disk exhaustion)*
@@ -185,4 +193,4 @@ After capturing testing evidence and recording the demo video, remove all billab
 3. **Amazon ECR:** Delete both repositories (`equipment-api` and `equipment-web`) including stored images.
 4. **Amazon CloudWatch Logs:** Delete log groups `/university-equipment/api` and `/university-equipment/web`.
 5. **VPC Billing Audit:** Confirm zero NAT Gateways, zero Elastic IPs, and zero unattached EBS volumes remain.
-6. **IAM & Security Groups:** Delete IAM user `github-ecr-pusher` (revoking its access key), delete `equipment-ec2-role`, and remove `rds-sg`, `ec2-sg`, and `equipment-rds-subnet-group` once EC2 and RDS deletion completes.
+6. **IAM & Security Groups:** Delete IAM roles `github-ecr-push-role` and `equipment-ec2-role`, remove the GitHub OIDC identity provider if unused, and delete `rds-sg`, `ec2-sg`, and `equipment-rds-subnet-group` once EC2 and RDS deletion completes.

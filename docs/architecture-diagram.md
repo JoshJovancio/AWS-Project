@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     Admin["Administrator Browser / curl"] -->|"HTTP :80"| IGW["Internet Gateway"]
-    GHA["GitHub Actions CI/CD<br/>Builds Linux/amd64 Images"] -.->|"docker push<br/>(IAM Push User)"| ECR["Amazon ECR (Private)<br/>equipment-api:latest<br/>equipment-web:latest"]
+    GHA["GitHub Actions CI/CD<br/>Builds Linux/amd64 Images"] -.->|"docker push<br/>(GitHub OIDC — Scoped ARNs)"| ECR["Amazon ECR (Private)<br/>equipment-api:latest<br/>equipment-web:latest"]
 
     subgraph AWS["AWS Cloud (VPC)"]
         subgraph PubSub["Public Subnet"]
@@ -41,7 +41,7 @@ flowchart LR
 | **Backend API (`equipment-api`)** | Basic CRUD without retry/validation | Full CRUD + `GET /equipment/:id` + filtering + borrowing/return rules + DB startup retry + structured logging + graceful shutdown |
 | **Database Engine** | MySQL 8.0 | **Amazon RDS MySQL 8.4 LTS** (avoids MySQL 8.0 Extended Support surcharges; natively compatible with `mysql2` and `caching_sha2_password`) |
 | **Container Registry & Build** | Cloud9 + single ECR repository | **GitHub Actions** builds & pushes both `equipment-api` and `equipment-web` to private Amazon ECR repositories; EC2 pulls read-only |
-| **IAM Permissions** | Generic Lab credentials | Least-privilege EC2 IAM Role (`equipment-ec2-role`) with `AmazonEC2ContainerRegistryReadOnly` and `CloudWatchAgentServerPolicy` |
+| **IAM Permissions** | Generic Lab credentials | Least-privilege EC2 IAM Role (`equipment-ec2-role`: `AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`) and keyless GitHub OIDC role (`github-ecr-push-role`) scoped strictly to `equipment-api` and `equipment-web` ARNs |
 | **Container Logging** | CloudWatch Logs (Planned) | Docker `awslogs` driver shipping structured request and error logs to Amazon CloudWatch Logs |
 
 ---
@@ -51,10 +51,10 @@ flowchart LR
 | AWS Service | Role in Architecture | Security / Cost Configuration |
 | :--- | :--- | :--- |
 | **Amazon VPC** | Network isolation with 1 Public Subnet and 2 Private Subnets | Internet Gateway for Public Subnet only; no NAT Gateway |
-| **Amazon EC2** | Pulls and runs `equipment-web` and `equipment-api` via Docker Compose | `t3.micro` / `t2.micro` (x86_64, 20 GiB `gp3` EBS, Free Tier), `ec2-sg` allows only `:80` and `:22` (My IP) |
-| **Amazon RDS (MySQL 8.4 LTS)** | Managed persistent relational database for the `equipment` table | `db.t4g.micro` / `db.t3.micro` (Free Tier, zero Extended Support fee), Private Subnets, **Public Access: No**, `rds-sg` allows `:3306` from `ec2-sg` only |
-| **Amazon ECR** | Private Docker image registry storing `equipment-api` and `equipment-web` | Two private repositories; pushed by CI/CD, pulled read-only by EC2 via IAM Role |
-| **AWS IAM** | Least-privilege identity & access control | `equipment-ec2-role` (`AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`); separate CI/CD push identity with no EC2/RDS access |
+| **Amazon EC2** | Pulls and runs `equipment-web` and `equipment-api` via Docker Compose | `t3.micro` (2 vCPUs, x86_64, 20 GiB `gp3` EBS, Free Tier), `ec2-sg` allows only `:80` and `:22` (My IP) |
+| **Amazon RDS (MySQL 8.4 LTS)** | Managed persistent relational database for the `equipment` table | `db.t4g.micro` / `db.t3.micro` (Free Tier, zero Extended Support fee, 1-day automated backups), Private Subnets, **Public Access: No**, `rds-sg` allows `:3306` from `ec2-sg` only |
+| **Amazon ECR** | Private Docker image registry storing `equipment-api` and `equipment-web` | Two private repositories; pushed via keyless GitHub OIDC, pulled read-only by EC2 via IAM Role |
+| **AWS IAM** | Least-privilege identity & access control (zero static AWS keys) | `equipment-ec2-role` (`AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`); `github-ecr-push-role` (GitHub OIDC, scoped only to `equipment-api` and `equipment-web` ARNs) |
 | **Amazon CloudWatch Logs** | Centralized container log collection for monitoring and troubleshooting | Receives `stdout`/`stderr` request & health logs via Docker `awslogs` driver |
 
 ---
