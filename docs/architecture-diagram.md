@@ -8,7 +8,7 @@ flowchart LR
     GHA["GitHub Actions CI/CD<br/>Builds Linux/amd64 Images"] -.->|"docker push<br/>(GitHub OIDC — Scoped ARNs)"| ECR["Amazon ECR (Private)<br/>equipment-api:latest<br/>equipment-web:latest"]
 
     subgraph AWS["AWS Cloud (VPC)"]
-        subgraph PubSub["Public Subnet"]
+        subgraph PubSub["Public Subnets (2 AZs — IGW)"]
             EC2SG["EC2 Security Group<br/>Inbound: HTTP :80 (0.0.0.0/0)<br/>Inbound: SSH :22 (My IP)<br/>Port :3000 Blocked"]
             subgraph EC2["Amazon EC2 (Amazon Linux 2023, 20 GiB gp3)<br/>Docker Engine + Docker Compose<br/>IAM Role: equipment-ec2-role (Pull-Only)"]
                 Web["Container 2: equipment-web<br/>React SPA + Nginx Reverse Proxy<br/>Host :80 -> Container :80<br/>restart: always"]
@@ -50,7 +50,7 @@ flowchart LR
 
 | AWS Service | Role in Architecture | Security / Cost Configuration |
 | :--- | :--- | :--- |
-| **Amazon VPC** | Network isolation with 1 Public Subnet and 2 Private Subnets | Internet Gateway for Public Subnet only; no NAT Gateway |
+| **Amazon VPC** | Network isolation with 2 Public Subnets and 2 Private Subnets across 2 AZs | Internet Gateway for Public Subnets only; no NAT Gateway |
 | **Amazon EC2** | Pulls and runs `equipment-web` and `equipment-api` via Docker Compose | `t3.micro` (2 vCPUs, x86_64, 20 GiB `gp3` EBS, Free Tier), `ec2-sg` allows only `:80` and `:22` (My IP) |
 | **Amazon RDS (MySQL 8.4 LTS)** | Managed persistent relational database for the `equipment` table | `db.t4g.micro` / `db.t3.micro` (Free Tier, zero Extended Support fee, 1-day automated backups), Private Subnets, **Public Access: No**, `rds-sg` allows `:3306` from `ec2-sg` only |
 | **Amazon ECR** | Private Docker image registry storing `equipment-api` and `equipment-web` | Two private repositories; pushed via keyless GitHub OIDC, pulled read-only by EC2 via IAM Role |
@@ -74,4 +74,4 @@ flowchart LR
 
 ### Why Nginx Reverse Proxy and No NAT Gateway?
 - **Nginx Reverse Proxy:** Keeps `equipment-api` port `3000` strictly internal (`expose: ["3000"]` on a private Docker bridge network) while exposing only port `80`.
-- **No NAT Gateway:** EC2 reaches ECR and CloudWatch through the Public Subnet Internet Gateway, while RDS sits in Private Subnets and requires zero outbound internet access — avoiding ~\$33/month in NAT Gateway charges.
+- **No NAT Gateway:** EC2 reaches ECR and CloudWatch through the Public Subnet Internet Gateway, while RDS sits in Private Subnets and requires zero outbound internet access — avoiding ~$33/month in NAT Gateway charges.

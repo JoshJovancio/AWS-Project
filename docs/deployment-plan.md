@@ -10,7 +10,7 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
    - **Name tag auto-generation:** `equipment`
    - **IPv4 CIDR block:** `10.0.0.0/16`
    - **Number of Availability Zones (AZs):** `2`
-   - **Number of public subnets:** `1` (routed `0.0.0.0/0` to an Internet Gateway)
+   - **Number of public subnets:** `2` (routed `0.0.0.0/0` to an Internet Gateway)
    - **Number of private subnets:** `2` (no route to Internet Gateway)
    - **NAT gateways:** `None` *(avoids hourly charges; unnecessary for this architecture)*
    - **VPC endpoints:** `None`
@@ -84,7 +84,7 @@ This document defines the reproducible procedure for provisioning AWS infrastruc
 
 ## 4. Container Registry (Amazon ECR) & CI/CD Image Push
 
-1. Navigate to **Amazon ECR → Repositories → Create repository** and create **two private repositories**:
+1. Navigate to **Amazon ECR → Repositories → Create repository** and create **two private repositories** (Tag immutability: `Mutable`, Encryption: `AES-256`):
    - `equipment-api`
    - `equipment-web`
 2. Record the registry URI prefix: `<ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com`.
@@ -139,7 +139,7 @@ nano .env
 # Uncomment the `logging:` blocks in docker-compose.yml to enable CloudWatch Logs.
 
 # 3. Authenticate Docker to Amazon ECR (read-only via equipment-ec2-role)
-source .env
+set -a && source .env && set +a
 aws ecr get-login-password --region "$AWS_REGION" | \
   docker login --username AWS --password-stdin "$ECR_REGISTRY"
 

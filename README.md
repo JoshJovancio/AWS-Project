@@ -12,7 +12,7 @@ flowchart LR
     GHA["GitHub Actions CI/CD"] -.->|"docker push"| ECR["Amazon ECR (Private)<br/>equipment-api & equipment-web"]
 
     subgraph AWS["AWS Cloud (VPC)"]
-        subgraph PubSub["Public Subnet"]
+        subgraph PubSub["Public Subnets (2 AZs — IGW)"]
             EC2SG["EC2 Security Group<br/>HTTP :80 (0.0.0.0/0)<br/>SSH :22 (My IP)"]
             subgraph EC2["Amazon EC2 (Docker + Compose, 20 GiB gp3)<br/>IAM Role: equipment-ec2-role (Pull-Only)"]
                 Web["equipment-web<br/>React SPA + Nginx (:80)<br/>restart: always"]
@@ -43,7 +43,7 @@ See [docs/architecture-diagram.md](docs/architecture-diagram.md) for the full de
 
 | Service | Purpose |
 | :--- | :--- |
-| **Amazon VPC** | Network isolation with 1 Public Subnet (IGW) and 2 Private Subnets (no NAT Gateway) |
+| **Amazon VPC** | Network isolation with 2 Public Subnets (IGW) and 2 Private Subnets across 2 AZs (no NAT Gateway) |
 | **Amazon EC2** | Application host (`t3.micro`, 2 vCPUs, 20 GiB `gp3`) pulling and running both containers via Docker Compose |
 | **Amazon RDS (MySQL 8.4 LTS)** | Managed relational database in Private Subnets (`Public access: No`, 1-day automated backups, zero Extended Support surcharge) |
 | **Amazon ECR** | Two private repositories (`equipment-api` and `equipment-web`) built & pushed via keyless GitHub Actions OIDC |
@@ -81,8 +81,7 @@ AWS-Project/
 │   └── test-recovery.sh          # Simulated SIGKILL process crash auto-restart verification
 ├── docs/
 │   ├── architecture-diagram.md   # As-built architecture diagram & design trade-offs
-│   ├── deployment-plan.md        # Step-by-step AWS provisioning, deployment & cleanup guide
-│   ├── demo-script.md            # 3–5 minute video walkthrough script
+│   ├── deployment-plan.md        # Full AWS provisioning, deployment & cleanup guide
 │   └── architecture.png          # Initial Week 12 architecture diagram
 ├── docker-compose.yml            # Production / EC2 orchestration (pull from ECR + RDS + awslogs)
 ├── docker-compose.local.yml      # Local development override (adds local MySQL 8.4 container)
@@ -130,8 +129,23 @@ All external requests enter via Nginx on port `80` and are reverse-proxied inter
 
 ## Deployment & Local Development
 
-### AWS Deployment (EC2 + RDS MySQL 8.4 LTS + ECR + CloudWatch)
-Follow the complete step-by-step guide in **[docs/deployment-plan.md](docs/deployment-plan.md)** (covers VPC/Subnets, Security Groups, least-privilege IAM, RDS MySQL 8.4 LTS, GitHub Actions ECR push for both images, EC2 pull-only deployment, and CloudWatch Logs).
+### Step-by-Step AWS Deployment (EC2 + RDS MySQL 8.4 LTS + ECR + CloudWatch)
+1. **Provision VPC & Security Groups:** Create `equipment-vpc` (2 AZs, 2 Public Subnets with IGW, 2 Private Subnets, no NAT Gateway). Create `ec2-sg` (Inbound: HTTP `80` from `0.0.0.0/0`, SSH `22` from `My IP`) and `rds-sg` (Inbound: MySQL `3306` from `ec2-sg` only).
+2. **Create ECR Repositories:** Create two private Mutable (`AES-256`) repositories: `equipment-api` and `equipment-web`.
+3. **Configure Least-Privilege IAM (Zero Static Keys):**
+   - Create EC2 role `equipment-ec2-role` (`AmazonEC2ContainerRegistryReadOnly` + `CloudWatchAgentServerPolicy`).
+   - Add GitHub OIDC provider (`token.actions.githubusercontent.com`) and role `github-ecr-push-role` pinned to `refs/heads/main` and scoped strictly to the `equipment-api` & `equipment-web` ARNs.
+   - Add `AWS_ROLE_ARN` and `AWS_REGION` to GitHub Actions Secrets and run `.github/workflows/push-ecr.yml` to build & push both images.
+4. **Provision Amazon RDS (MySQL 8.4 LTS):** Create DB Subnet Group across both Private Subnets, then launch `equipment-db` (`Free tier`, `Self managed`, `db.t3.micro`/`db.t4g.micro`, `20 GiB`, **Public access: No**, `rds-sg`, initial DB `equipment_db`, 1-day automated backups).
+5. **Launch & Configure EC2:** Launch Amazon Linux 2023 `t3.micro` (`x86_64`, `20 GiB gp3`) in a Public Subnet with `ec2-sg` and `equipment-ec2-role`. SSH in, install Docker, Git, and Docker Compose v2.
+6. **Pull & Run Stack:** Clone this repository, populate `.env` from `.env.example`, uncomment the `awslogs` logging blocks in `docker-compose.yml`, authenticate Docker to ECR via `equipment-ec2-role`, and run:
+   ```bash
+   docker compose pull
+   docker compose up -d --no-build
+   ```
+7. **Verify:** Open `http://<EC2_PUBLIC_IP>` (confirm `API & RDS Connected`) and execute all 4 scripts in `scripts/`.
+
+See **[docs/deployment-plan.md](docs/deployment-plan.md)** for full command-by-command details.
 
 ### Local Development (Optional — requires Docker)
 ```bash
